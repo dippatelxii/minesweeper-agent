@@ -141,13 +141,16 @@ function analysisMaps(a) {
 /* ================================================================== LIVE BOARD */
 const Live = {
   started: false, st: null, a: null, timer: null, flags: new Set(), last: null, newly: null, log: [],
-  ensure() { if (!this.started) { this.started = true; this.bind(); this.newGame(); } },
+  guiding: false, suggestion: null,
+  ensure() { if (!this.started) { this.started = true; this.bind(); this.applyMode(); this.newGame(); } },
   bind() {
     $("#lvNew").onclick = () => this.newGame();
-    $("#lvStep").onclick = () => this.step();
+    $("#lvStep").onclick = () => (this.guide() ? this.suggest() : this.step());
     $("#lvPlay").onclick = () => this.toggle();
     $("#lvBoard").onchange = () => this.newGame();
     $("#lvAgent").onchange = () => this.newGame();
+    $("#lvMode").onchange = () => { this.applyMode(); this.newGame(); };
+    $("#lvDoIt").onclick = () => this.doIt();
     $("#lvProbs").onchange = () => this.draw();
     $("#lvProofs").onchange = () => this.draw();
     const board = $("#lvBoardEl");
@@ -166,8 +169,18 @@ const Live = {
       this.draw();
     });
   },
-  human() { return $("#lvAgent").value === "human"; },
+  guide() { return $("#lvMode").value === "guide"; },
+  human() { return $("#lvAgent").value === "human" || this.guide(); },
   over() { return this.st && (this.st.status === "won" || this.st.status === "lost"); },
+  /* Switch the controls between "AI plays the board" and "AI guides me". */
+  applyMode() {
+    const g = this.guide();
+    $("#lvAgent").disabled = g;
+    $("#lvStep").textContent = g ? "💡 Hint" : "Step";
+    $("#lvStep").title = g ? "Show the AI's suggested move once" : "Let the player make one move";
+    $("#lvDecisionTitle").textContent = g ? "AI guide" : "Last decision";
+    this.stop();
+  },
   async newGame() {
     this.stop();
     const agent = this.human() ? "probability" : $("#lvAgent").value;
@@ -175,13 +188,73 @@ const Live = {
     try {
       const d = await api("/api/new", { board: $("#lvBoard").value, agent, seed: seed === "" ? null : Number(seed) });
       this.st = d.state; this.a = null; this.flags.clear(); this.last = null; this.newly = null; this.log = [];
-      $("#lvDecision").innerHTML = this.human()
-        ? "Your turn. Click a square to reveal it, right-click to flag. Press <b>Step</b> to let the agent make one move for you."
-        : "Press <b>Play</b> or <b>Step</b>. The first click is always safe.";
+      this.suggestion = null;
+      $("#lvDecision").innerHTML = this.guide()
+        ? "Press <b>▶ Guide me</b> and the AI will suggest every move and explain why. <b>You</b> click the squares. Use <b>💡 Hint</b> for a single suggestion."
+        : this.human()
+          ? "Your turn. Click a square to reveal it, right-click to flag. Press <b>Step</b> to let the agent make one move for you."
+          : "Press <b>Play</b> or <b>Step</b>. The first click is always safe.";
       this.draw();
     } catch (err) { this.error(err); }
   },
-  toggle() { this.timer ? this.stop() : this.play(); },
+  toggle() {
+    if (this.guide()) { this.guiding ? this.stop() : this.startGuide(); return; }
+    this.timer ? this.stop() : this.play();
+  },
+
+  /* ---------------- guide mode: the AI suggests, the user clicks ---------------- */
+  startGuide() {
+    if (!this.st || this.over()) return;
+    this.guiding = true;
+    $("#lvPlay").textContent = "❚❚ Stop guiding";
+    $("#lvDecisionCard").classList.add("guiding");
+    this.suggest();
+  },
+  async suggest(feedback = "") {
+    if (!this.st || this.over()) return;
+    try {
+      const d = await api("/api/suggest", { id: this.st.id });
+      this.suggestion = d.suggestion;
+      if (d.analysis) this.a = d.analysis;
+      this.draw();
+      $("#lvDecision").innerHTML = feedback + this.guideText(d.suggestion, this.a);
+      $("#lvGuideActions").style.display = "flex";
+    } catch (err) { this.error(err); }
+  },
+  guideText(s, a) {
+    if (!s) return "";
+    const [r, c] = s.cell, w = s.why || {}, at = `square <b>(${r}, ${c})</b>`;
+    let head, why;
+    if (s.reason === "opening") {
+      head = `Start with ${at}, the centre.`;
+      why = "Nothing is known yet. The first click is always safe, and the centre has the most room to open up a region of zeros.";
+    } else if (s.reason === "proven-safe") {
+      head = `Click ${at}. It is <b>certainly safe</b>.`;
+      if (w.kind === "rule") why = `The <b>${w.count}</b> at (${w.src[0]}, ${w.src[1]}) already touches ${w.count === 1 ? "its mine" : `all ${w.count} of its mines`} (the ⚑ squares), so every other hidden square next to it is safe.`;
+      else if (w.kind === "proved") why = `No single number decides this, so the AI checked the ${w.size} undecided squares along this edge together. There are <b>${typeof w.models === "number" ? w.models.toLocaleString() : w.models}</b> ways to place mines that fit every number, and <b>none</b> of them puts a mine here.`;
+      else why = "All remaining mines are already accounted for elsewhere, so this square cannot be a mine.";
+    } else {
+      head = `Nothing is provably safe. The safest choice is ${at}.`;
+      why = `It has the lowest chance of being a mine: <b>P = ${pct(s.risk)}</b>, so the best you can do is take the smallest risk.`;
+      if (w.kind === "interior") why += " It is away from the numbers; the AI prefers corners and edges there because they are more likely to be a 0 and open up the board.";
+      else if (a && a.interior_prob != null) why += ` A square away from the numbers would be ${pct(a.interior_prob)}.`;
+    }
+    const avoid = a && a.mines.length ? `<div class="guide-why">Avoid the ⚑ squares: the AI has proven they are mines.</div>` : "";
+    return `<div>${head}</div><div class="guide-why">${why}</div>${avoid}`;
+  },
+  feedbackFor(r, c, before) {
+    const s = this.suggestion;
+    if (!s) return "";
+    if (this.st.status === "lost") return `<div class="guide-feedback off">💥 That was a mine.${s.cell[0] === r && s.cell[1] === c ? " Even the safest guess can lose." : ` The suggested square was (${s.cell[0]}, ${s.cell[1]}).`}</div>`;
+    if (s.cell[0] === r && s.cell[1] === c) return `<div class="guide-feedback ok">✔ You followed the advice.</div>`;
+    const p = before ? new Map(before.probs.map(([rr, cc, pp]) => [key(rr, cc), pp])).get(key(r, c)) : null;
+    if (before && before.safe.some(([rr, cc]) => rr === r && cc === c)) return `<div class="guide-feedback ok">✔ Also a good move: that square was proven safe too.</div>`;
+    if (p == null) return "";
+    return `<div class="guide-feedback off">You chose (${r}, ${c}), which had P(mine) = ${pct(p)}; the suggestion had ${pct(s.risk || 0)}. You got lucky this time!</div>`;
+  },
+  doIt() {
+    if (this.suggestion && !this.over()) this.humanReveal(...this.suggestion.cell);
+  },
   play() {
     if (this.over()) return;
     $("#lvPlay").textContent = "❚❚ Pause";
@@ -194,7 +267,12 @@ const Live = {
     };
     this.timer = setTimeout(tick, 0);
   },
-  stop() { clearTimeout(this.timer); this.timer = null; $("#lvPlay").textContent = "▶ Play"; },
+  stop() {
+    clearTimeout(this.timer); this.timer = null;
+    this.guiding = false;
+    $("#lvPlay").textContent = this.guide() ? "▶ Guide me" : "▶ Play";
+    $("#lvDecisionCard").classList.remove("guiding");
+  },
   wantExplain() { return $("#lvProbs").checked || $("#lvProofs").checked; },
   async step() {
     if (!this.st || this.over() || this.busy) return;
@@ -207,17 +285,37 @@ const Live = {
     this.busy = false;
   },
   async humanReveal(r, c) {
+    if (this.busy) return;
+    this.busy = true;
     try {
       const d = await api("/api/reveal", { id: this.st.id, cell: [r, c] });
       this.apply(d, [r, c]);
       const a = this.prevA;
       const p = a ? new Map(a.probs.map(([rr, cc, pp]) => [key(rr, cc), pp])).get(key(r, c)) : null;
-      const verdict = a && a.safe.some(([rr, cc]) => rr === r && cc === c) ? "a <b>proven-safe</b> square, good."
-        : p != null ? `a square the agent rated at <b>P(mine) = ${pct(p)}</b>.` : "your first click (always safe).";
-      $("#lvDecision").innerHTML = this.st.status === "lost" ? `💥 That was a mine. You clicked ${verdict}` : `You revealed ${verdict}`;
       this.log.push({ cell: [r, c], reason: "human", risk: p });
       this.drawLog();
+      if (this.guide() && this.suggestion) {
+        const fb = this.feedbackFor(r, c, a);
+        this.suggestion = null;
+        if (this.over()) {
+          $("#lvDecision").innerHTML = fb + (this.st.status === "won" ? "<b>🎉 Board cleared. You won!</b>" : "<b>Game over.</b> Press <b>New game</b> to try again.");
+          $("#lvGuideActions").style.display = "none";
+          this.stop();
+        } else if (this.guiding) {
+          await this.suggest(fb);                        // keep guiding: next suggestion
+        } else {
+          this.draw();
+          $("#lvDecision").innerHTML = fb + "Press <b>💡 Hint</b> for the next suggestion, or <b>▶ Guide me</b> to be guided every move.";
+          $("#lvGuideActions").style.display = "none";
+        }
+      } else {
+        const verdict = a && a.safe.some(([rr, cc]) => rr === r && cc === c) ? "a <b>proven-safe</b> square, good."
+          : p != null ? `a square the agent rated at <b>P(mine) = ${pct(p)}</b>.` : "your first click (always safe).";
+        $("#lvDecision").innerHTML = this.st.status === "lost" ? `💥 That was a mine. You clicked ${verdict}` : `You revealed ${verdict}`;
+        if (this.guiding && !this.over()) await this.suggest();
+      }
     } catch (err) { this.error(err); }
+    this.busy = false;
   },
   apply(d, humanCell) {
     this.prevA = this.a;
@@ -250,15 +348,19 @@ const Live = {
     if (!this.st) return;
     const st = this.st, maps = analysisMaps(this.a);
     const proofs = $("#lvProofs").checked;
+    const extra = new Map();
+    if (this.suggestion && !this.over()) {
+      extra.set(key(...this.suggestion.cell), { cls: ["choice"], tip: "The AI suggests this square" });
+    }
     renderBoard($("#lvBoardEl"), st, {
       probs: maps.probs, showProbs: $("#lvProbs").checked,
       safe: proofs ? maps.safe : null, mines: proofs ? maps.mines : null,
-      last: this.last, newly: this.newly, clickable: this.human() && !this.over(), flags: this.flags,
+      last: this.last, newly: this.newly, clickable: this.human() && !this.over(), flags: this.flags, extra,
     });
     const badge = $("#lvStatus");
     badge.className = `status-badge ${st.status}`;
     badge.textContent = { ready: "Ready", playing: "Playing", won: "Won 🎉", lost: "Lost 💥" }[st.status];
-    $("#lvWho").textContent = this.human() ? "You (agent advising)" : PLAYERS[st.agent].label;
+    $("#lvWho").textContent = this.guide() ? "You (AI guiding)" : this.human() ? "You (agent advising)" : PLAYERS[st.agent].label;
     $("#lvMoves").textContent = st.moves;
     $("#lvGuesses").textContent = st.guesses;
     $("#lvLeft").textContent = this.a ? `${st.mines - this.a.mines.length} of ${st.mines}` : `${st.mines}`;

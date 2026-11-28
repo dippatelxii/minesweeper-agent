@@ -358,6 +358,13 @@ input[type="range"] { accent-color: var(--accent); }
 .mini-board div.h { background: var(--cell-hidden); color: var(--text); font-size: .8rem; }
 .mini-board div.w { background: transparent; }
 
+/* guide mode on the live board */
+#lvDecisionCard.guiding { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow); }
+.guide-feedback { margin-bottom: 8px; padding: 6px 10px; border-radius: 8px; font-size: .85rem; }
+.guide-feedback.ok { background: var(--good-soft); color: var(--good-text); }
+.guide-feedback.off { background: var(--warning-soft); }
+.guide-why { margin-top: 6px; color: var(--text-2); }
+
 /* main experiment tab */
 .ex-grid { display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @media (min-width: 1150px) { .ex-grid:not(.wide) { grid-template-columns: repeat(4, minmax(0, 1fr)); } }

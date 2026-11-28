@@ -159,6 +159,38 @@ def do_analyze(p: dict) -> dict:
     return {"analysis": None if g.over else ser_analysis(analyze(g.view(), g.n_mines))}
 
 
+def _why(cell, a: Analysis | None) -> dict:
+    """Which piece of reasoning justifies a suggested cell (for the guide's explanation)."""
+    if a is None:
+        return {"kind": "opening"}
+    for st in a.rule_steps:
+        if cell in st["cells"] and st["kind"] == "safe":
+            return {"kind": "rule", "src": list(st["source"]), "count": st["count"]}
+    for i, comp in enumerate(a.components):
+        if cell in comp.cells:
+            return {"kind": "proved" if cell in a.safe else "risk", "component": i,
+                    "size": len(comp.cells), "models": _num(comp.n_models), "exact": comp.exact}
+    if cell in a.safe:
+        return {"kind": "count"}          # proven by the total mine count alone
+    return {"kind": "interior", "prob": a.interior_prob}
+
+
+def suggest(p: dict) -> dict:
+    """The move the logic + probability agent would make now, *without* making it.
+    Used by the Live board's guide mode, where the user makes every move."""
+    s = _session(p)
+    g: Game = s["game"]
+    if g.over:
+        return {"state": ser_state(s), "suggestion": None, "analysis": None}
+    first = g.status == "ready"
+    view = g.view()
+    adviser = AGENTS["probability"](s["seed"])     # fresh agent: no queued moves
+    d = adviser.choose(view, g.n_mines, first)
+    a = None if first else (d.analysis or analyze(view, g.n_mines))
+    return {"state": ser_state(s), "analysis": ser_analysis(a),
+            "suggestion": {**ser_decision(d), "why": _why(d.cell, a)}}
+
+
 # ------------------------------------------------- run the experiment from the site
 _job: dict = {"running": False}
 _job_lock = threading.Lock()
@@ -225,6 +257,7 @@ def exp_cancel(p: dict) -> dict:
 
 
 ROUTES = {"/api/new": new_game, "/api/step": step, "/api/reveal": human_reveal,
+          "/api/suggest": suggest,
           "/api/analyze": do_analyze, "/api/experiment/start": exp_start,
           "/api/experiment/status": exp_status, "/api/experiment/cancel": exp_cancel}
 NO_LOCK = {"/api/experiment/status", "/api/experiment/cancel", "/api/experiment/start"}

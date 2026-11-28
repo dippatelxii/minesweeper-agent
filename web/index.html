@@ -377,6 +377,10 @@
       <option value="random">Random</option>
       <option value="human">You play (agent advises)</option>
     </select></label>
+    <label class="field">When I press Play <select id="lvMode">
+      <option value="auto">AI plays the board</option>
+      <option value="guide">AI guides me (I click)</option>
+    </select></label>
     <label class="field">Seed (blank = random) <input type="number" id="lvSeed" placeholder="random" style="width:120px"></label>
     <button class="btn" id="lvNew">New game</button>
     <button class="btn primary" id="lvPlay">▶ Play</button>
@@ -410,9 +414,12 @@
           <dt>Seed</dt><dd id="lvSeedOut">–</dd>
         </dl>
       </div>
-      <div class="card">
-        <b>Last decision</b>
+      <div class="card" id="lvDecisionCard">
+        <b id="lvDecisionTitle">Last decision</b>
         <div id="lvDecision" class="small" style="margin-top:6px">–</div>
+        <div id="lvGuideActions" style="display:none;margin-top:10px;gap:8px;flex-wrap:wrap">
+          <button class="btn primary" id="lvDoIt">Do it for me</button>
+        </div>
       </div>
       <div class="card">
         <b>Move log</b>

@@ -32,7 +32,7 @@ python experiments.py --games 3000          # 3. reproduce the main experiment (
 | Logic (Ch 7) | The knowledge base, CNF of a number (interactive), entailment, model checking, soundness/completeness |
 | Probability (Ch 12) | The Wumpus pit calculation, the C(U, R−k) weighting, a worked example, maximum expected utility, Bayes-net view |
 | Step by step | Pauses the agent and shows each stage of one decision on a real board |
-| Live board | Any player on any board size with a probability overlay; or play yourself with the agent advising |
+| Live board | Any player on any board size with a probability overlay. **When I press Play → "AI guides me"**: the AI highlights its recommended move and explains why (proven safe, or lowest P(mine)); you click, and it tells you whether you followed the advice. Also a one-off 💡 Hint and "Do it for me" |
 | Main experiment | The experiment design; one board played by all four players side by side; a **Run experiment** button that runs `experiments.py` on the server with live progress, then shows every result (charts, tables, McNemar tests, calibration, raw per-game data) with downloads |
 | Results (3,000 games) | The official results used in the report: win rates with 95% CIs, guesses, progress, calibration, paired tests |
 | Chapters & references | Which AIMA chapters are used and why; references; reproduction commands |
